@@ -1,0 +1,174 @@
+---
+title: "BTYDplus model grocery"
+author: "Arkadiusz Pajda"
+date: "2024-07-15"
+output: html_document
+---
+
+
+```{r} 
+source('~/Documents/ANALIZY/CLV/BTYDplus/boot.R')
+source('~/Documents/ANALIZY/Forecast Reps/system 2023/TS_Forecast/forecasting/main/audio alarm.R') 
+
+cohorts_data_params <- generate_date_dataframe(n_cohorts = 60,
+                                               acquisition_from = "2011-01-01",
+                                               acquisition_len = 12, cohort_step = 12,
+                                               training_len = 12*15,
+                                               target_date = "2023-08-01", target_len = 12) 
+
+
+print(cohorts_data_params) 
+rm(generate_date_dataframe)
+
+# skrócić zakres danych 
+
+
+
+
+cohorts <- list() 
+for (coh in 1L:nrow(cohorts_data_params)) {
+  time.unit <- "week"
+  source('~/cohort.R')
+  cohorts[[coh]] <- cohort 
+} 
+rm(cohort)
+# for (coh in 1L:nrow(cohorts_data_params)) print(cohorts[[coh]]$plot$tracking_inc_cum)
+
+```
+
+
+```{r} 
+max.param.value <- 10000
+own_params <- FALSE 
+#source("~/btyd BGNBD.R")
+#source("~/btyd NBD.R")
+#source("~/btyd BGCNBD.R")
+source("~/btyd MBGCNBD.R")
+
+
+after_covid_params <- list()
+for (i in 1L:nrow(cohorts_data_params)) {
+after_covid_params[[i]] <- cohorts[[i]]$params$mbgcnbd
+} ; rm(i) 
+after_covid_params[[1]][1]
+```
+
+
+
+```{r} 
+source('~/Documents/ANALIZY/CLV/BTYDplus/boot.R')
+source('~/Documents/ANALIZY/Forecast Reps/system 2023/TS_Forecast/forecasting/main/audio alarm.R') 
+
+cohorts_data_params <- generate_date_dataframe(n_cohorts = 60,
+                                               acquisition_from = "2011-01-01",
+                                               acquisition_len = 12, cohort_step = 12,
+                                               training_len = 12*15,
+                                               target_date = "2023-08-01", target_len = 12) 
+
+# cohorts_data_params <- generate_date_dataframe(n_cohorts = 6,
+#                                                acquisition_from = "2012-01-01",
+#                                                acquisition_len = 4, cohort_step = 4,
+#                                                training_len = 12*5.75,
+#                                                target_date = NULL, target_len = 12)
+
+# cohorts_data_params <- generate_date_dataframe(n_cohorts = 2,
+#                                                acquisition_from = "2015-01-01",
+#                                                acquisition_len = 4, cohort_step = 4,
+#                                                training_len = 12*11,
+#                                                target_date = "2023-08-01", target_len = 12)
+
+
+print(cohorts_data_params) ; cohorts_data_params[]
+rm(generate_date_dataframe)
+
+# skrócić zakres danych 
+
+
+
+
+cohorts <- list() 
+for (coh in 1L:nrow(cohorts_data_params)) {
+  time.unit <- "week"
+  source('~/cohort.R')
+  cohorts[[coh]] <- cohort 
+} 
+rm(cohort)
+# for (coh in 1L:nrow(cohorts_data_params)) print(cohorts[[coh]]$plot$tracking_inc_cum)
+
+```
+
+
+
+```{r} 
+max.param.value <- 10000
+own_params <- FALSE
+own_par0 <- 7
+own_par1 <- 27
+own_par <- 29
+own_par2 <- 33
+
+source("~/btyd MBGCNBD.R")
+# max.param.value <- 10000
+# source("~/btyd BGNBD.R")
+# #source("~/btyd NBD.R")
+# source("~/btyd BGCNBD.R")
+
+print(names(cohorts[[coh]]$params)) 
+result <- list()
+#for (i in 1L:length(names(cohorts[[coh]]$params))) {
+for (i in 1L:length(names(cohorts[[coh]]$params))) {
+  model_name <- names(cohorts[[coh]]$params)[i]
+  results_list <- list()
+  for (coh in 1L:nrow(cohorts_data_params)) {
+      temp_df <- cbind(
+          cohorts[[coh]]$cohorts_data_params[, 1:5], # cohort dates 
+          Model = toupper(model_name), # model name 
+          LL = cohorts[[coh]]$log_lik[[tolower(model_name)]], # log-likehood 
+          as.data.frame(t(cohorts[[coh]]$params[[tolower(model_name)]])), # model parameters 
+          cohorts[[coh]]$model_errors$cohort[[tolower(model_name)]][, 2:5], # cohort error 
+          cohorts[[coh]]$model_errors$cust[[tolower(model_name)]][, 2:5], # customer error 
+          avg_t_first_ret = ifelse(tolower(model_name) %in% c("nbd"), NaN, cohorts[[coh]]$avg_time_to_return[[tolower(model_name)]]), # avg time to first return 
+         freq_chi_sqr = ifelse(tolower(model_name) %in% c("nbd"), NaN, rlang::`%||%`(cohorts[[coh]]$plot$Frequency[[tolower(model_name)]]$chi_sqr$p.value, 0)), # Freq. chi-sqr 
+         PAlive_acc = cohorts[[coh]]$confusion_matrix[[tolower(model_name)]][3, 1], 
+         PAlive_prec = cohorts[[coh]]$confusion_matrix[[tolower(model_name)]][3, 2], 
+         TN = cohorts[[coh]]$confusion_matrix[[tolower(model_name)]][1, 1], 
+         FN = cohorts[[coh]]$confusion_matrix[[tolower(model_name)]][1, 2], 
+         FP = cohorts[[coh]]$confusion_matrix[[tolower(model_name)]][2, 1], 
+         TP = cohorts[[coh]]$confusion_matrix[[tolower(model_name)]][2, 2]
+     )
+     results_list[[coh]] <- temp_df
+  } 
+  result[[i]] <- do.call(rbind, results_list) 
+  result[[i]][sapply(result[[i]], is.numeric)] <- lapply(result[[i]][sapply(result[[i]], is.numeric)], round, 6)
+
+} 
+i <- 1 ; write_clip_num_comma(result[[i]])
+
+paste0(print(round(sum(result[[i]]$Pred[27:31]) / sum(result[[i]]$Actual[27:31]) * 100, 0)), "%") 
+
+```
+
+
+```{r} 
+result[[i]]$LL
+combined_data <- list()
+for (i in seq_along(result)) {
+  df <- result[[i]]
+  model_name <- unique(df$Model) 
+  
+  temp_df <- data.frame(Acq_fr = df$Acq_from,
+                        Acq_to = df$Acq_to,
+                        Target_fr = df$Target_from,
+                        Target_to = df$Target_to,
+                        Row = seq_len(nrow(df)), 
+                        Pct = df$LL)
+  names(temp_df)[6] <- model_name
+  combined_data[[i]] <- temp_df
+} ; final_table <- Reduce(\(x, y) merge(x, y, by = c("Acq_fr", "Acq_to", "Target_fr", "Target_to", "Row")), combined_data)
+
+clipr::write_clip(final_table)
+
+```
+
+
+

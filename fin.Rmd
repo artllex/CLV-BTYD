@@ -1,0 +1,87 @@
+---
+title: "BTYDplus model grocery"
+author: "Arkadiusz Pajda"
+date: "2024-07-15"
+output: html_document
+---
+
+```{r} 
+
+preload_for_BTYD <- TRUE 
+max.param.value <- 10000 
+time.unit <- "week"
+
+# Boot 
+source('~/Documents/ANALIZY/CLV/BTYDplus/boot.R')
+
+# Utwórz kohorty 
+cohorts_data_params <- new_generate_date_dataframe(
+    max_n_cohorts = 40
+  , acquisition_from = "2011-01-01"
+  , acquisition_len = 4
+  , training_to = c("2017-12-31", "2018-12-31", "2022-12-31", "2023-08-30")
+  , min_cohort_train_len = 0
+  , target_to = "2024-08-30"
+  , equal_seasons = TRUE
+) ; print(cohorts_data_params) ; write_clip_num_comma(cohorts_data_params)
+
+# Zaczytaj dane 
+pb <- progress_bar$new(total = nrow(cohorts_data_params)) 
+cohorts <- list() ; for (coh in 1L:nrow(cohorts_data_params)) {
+  pb$tick() ; source('~/cohort.R')
+  cohorts[[coh]] <- cohort 
+} ; rm(cohort, coh, preload_for_BTYD, pb) 
+
+#```
+
+
+
+#```{r} 
+own_params <- FALSE
+# own_par0 <- 7 ; own_par1 <- 27 ; own_par <- 29 ; own_par2 <- 33
+
+# source("~/btyd MBGCNBD est.R") ; source("~/btyd MBGCNBD pred.R") ; ource("~/btyd MBGCNBD valid.R")
+# source("~/btyd BGNBD est.R")   ; source("~/btyd BGNBD pred.R")   ; source("~/btyd BGNBD valid.R")
+# source("~/btyd BGCNBD est.R")  ; source("~/btyd BGCNBD pred.R")  ; source("~/btyd BGCNBD valid.R")
+
+# # source("~/btyd NBD.R")
+
+# samog przy porn 
+# 4 razy sex z dziew. 
+# zapominałem o codziennej modlt. 
+# źle się odnosiłem do rodziców. i nie wypełniałem domowych obowiązków na czas. 
+
+
+print(names(cohorts[[coh]]$params)) 
+result <- list()
+for (i in 1L:length(names(cohorts[[coh]]$params))) {
+  model_name <- names(cohorts[[coh]]$params)[i]
+  results_list <- list()
+  for (coh in 1L:nrow(cohorts_data_params)) {
+      temp_df <- cbind(
+          cohorts[[coh]]$cohorts_data_params[, 1:7], # cohort dates 
+          Model = toupper(model_name), # model name 
+          LL = cohorts[[coh]]$log_lik[[tolower(model_name)]], # log-likehood 
+          as.data.frame(t(cohorts[[coh]]$params[[tolower(model_name)]])), # model parameters 
+          cohorts[[coh]]$model_errors$cohort[[tolower(model_name)]][, 2:5], # cohort error 
+          cohorts[[coh]]$model_errors$cust[[tolower(model_name)]][, 2:5], # customer error 
+          avg_t_first_ret = ifelse(tolower(model_name) %in% c("nbd"), NaN, cohorts[[coh]]$avg_time_to_return[[tolower(model_name)]]), # avg time to first return 
+         freq_chi_sqr = ifelse(tolower(model_name) %in% c("nbd"), NaN, rlang::`%||%`(cohorts[[coh]]$plot$Frequency[[tolower(model_name)]]$chi_sqr$p.value, 0)), # Freq. chi-sqr 
+         PAlive_acc = cohorts[[coh]]$confusion_matrix[[tolower(model_name)]][3, 1], 
+         PAlive_prec = cohorts[[coh]]$confusion_matrix[[tolower(model_name)]][3, 2], 
+         TN = cohorts[[coh]]$confusion_matrix[[tolower(model_name)]][1, 1], 
+         FN = cohorts[[coh]]$confusion_matrix[[tolower(model_name)]][1, 2], 
+         FP = cohorts[[coh]]$confusion_matrix[[tolower(model_name)]][2, 1], 
+         TP = cohorts[[coh]]$confusion_matrix[[tolower(model_name)]][2, 2]
+     )
+     results_list[[coh]] <- temp_df
+  } 
+  result[[i]] <- do.call(rbind, results_list) 
+  result[[i]][sapply(result[[i]], is.numeric)] <- lapply(result[[i]][sapply(result[[i]], is.numeric)], round, 6)
+
+} 
+i <- 1 ; write_clip_num_comma(result[[i]])
+
+paste0(print(round(sum(result[[i]]$Pred[1:nrow(cohorts_data_params)]) / sum(result[[i]]$Actual[1:nrow(cohorts_data_params)]) * 100, 0)), "%") 
+audio::play(audio$bell) 
+```

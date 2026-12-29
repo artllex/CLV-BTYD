@@ -1,0 +1,482 @@
+---
+title: "BTYDplus model grocery"
+author: "Arkadiusz Pajda"
+date: "2024-07-15"
+output: html_document
+---
+```{r}
+source('~/Documents/ANALIZY/CLV/BTYDplus/boot.R') 
+acq_min <- as.Date('2015-01-01') # acquisition from 2006-01-01
+acq_max <- as.Date('2015-12-31') # acquisition to 2006-03-30
+ret_max <- as.Date('2019-12-31') # 2007-12-30
+trening_to <- ret_max - 365 # acq_max + 365 
+
+sql_query <-
+  paste0(
+    "\nSELECT cust, date, sales\n",
+    "FROM analizy.summary.temp_v_CLV_forecast_dataset\n",
+    "WHERE acquisition BETWEEN '", acq_min, "' AND '", acq_max, "'\n",
+    "AND date <= '", ret_max, "'\n",
+    "AND dept_id IN (2, 3)\n", 
+    "ORDER BY cust, date\n\n"
+  )
+
+cat(sql_query)
+
+sales_log <- 
+  dbGetQuery(polaczenie_hurtownia_master, paste0(sql_query, collapse = "\n")) 
+
+# data("groceryElog") 
+# sales_log <- groceryElog; rm(groceryElog)
+sales_log$cust <- as.factor(sales_log$cust)
+sales_log <- sales_log %>%
+  group_by(cust) %>%
+  arrange(cust, date) %>%
+  mutate(row = rank(date, ties.method = "first")) %>%
+  ungroup()
+
+sales_log_min <- sales_log %>% filter(row == 1)
+acq_min <- min(sales_log_min$date) # acquisition from 2006-01-01
+acq_max <- max(sales_log_min$date) # acquisition to 2006-03-30
+ret_max <- max(sales_log$date) # 2007-12-30
+rm(sales_log_min)
+
+test_from <- trening_to + 1 
+test_to <- max(sales_log$date)
+test_to - test_from
+
+plotTimingPatterns(sales_log, n = 40, T.cal = trening_to,
+                   headers = c("Trening set", "Test set"),
+                   title = "Timing patterns (of 40 sampled customers)")
+# INC
+weekly_inc_total <- elog2inc(sales_log, by = 30, first = TRUE)
+weekly_inc_repeat <- elog2inc(sales_log, by = 30, first = FALSE)
+incremental_plot <- plot_ly() %>%
+  add_lines(x = ~1:length(weekly_inc_total), y = ~weekly_inc_total, name = 'Total', line = list(color = 'blue')) %>%
+  add_lines(x = ~1:length(weekly_inc_repeat), y = ~weekly_inc_repeat, name = 'Repeat', line = list(color = 'red')) %>%
+  layout(title = "Powroty klienta", xaxis = list(title = "Week"), yaxis = list(title = "Transactions"))
+# CUM 
+weekly_cum_total <- elog2cum(sales_log, by = 30, first = TRUE)
+weekly_cum_repeat <- elog2cum(sales_log, by = 30, first = FALSE)
+cumulative_plot <- plot_ly() %>%
+  add_lines(x = ~1:length(weekly_cum_total), y = ~weekly_cum_total, name = 'Total', line = list(color = 'blue')) %>%
+  add_lines(x = ~1:length(weekly_cum_repeat), y = ~weekly_cum_repeat, name = 'Repeat', line = list(color = 'red')) %>%
+  layout(title = "Cumulative", xaxis = list(title = "Week"), yaxis = list(title = "Transactions"))
+# INC & CUM 
+print(subplot(cumulative_plot, incremental_plot, nrows = 2))
+rm(weekly_inc_total, weekly_inc_repeat, incremental_plot, 
+   weekly_cum_total, weekly_cum_repeat, cumulative_plot)
+
+
+
+# Formated dataset as CBS 
+wak2cbs <- 
+  elog2cbs(sales_log, T.tot = test_to, T.cal = trening_to, units = 'week')
+wak2cbs$predicted <- NA
+
+
+# odrzucam tych klientów, którzy w okresie treningowym mieli powrót 
+wak2cbs_ret <- filter(wak2cbs, x > 0)
+wak2cbs_all <- wak2cbs
+T.star <- 52
+params <- list()
+
+wak2cbs <- wak2cbs_all
+wak2cbs_no_ret <- filter(wak2cbs, x == 0)
+
+wak2cbs_no_ret.test_returns <- filter(wak2cbs_no_ret, x.star > 0)
+sum(wak2cbs_no_ret.test_returns$x.star) # powroty tych bez powrotów w okresie treningowym, do okresu testowego 
+
+length(unique(wak2cbs_no_ret.test_returns$cust)) # liczba klientów powracających 
+length(unique(wak2cbs$cust)) # liczba klientów wszystkich  
+
+
+filter(wak2cbs_no_ret, x.star == 0)$cust %>% unique() %>% length() # klienci rzeczywiście bez powrotów 
+
+
+646 / (17336 + 646)
+```
+
+
+
+
+```{r}
+# Formated dataset as CBS 
+
+
+unique(sales_log$cust) %>% length() # klientów pozyskanych 
+length(sales_log$cust) # liczba zakupów 
+length(sales_log$cust) - length(unique(sales_log$cust)) # liczba powrotów 
+
+# powroty do 2019 
+wak2cbs <- elog2cbs(sales_log, T.tot = "2016-12-31", T.cal = "2015-12-31", units = 'week')
+sum(wak2cbs$x) # powroty 2014 - 2018. 
+sum(wak2cbs$x.star) # powroty w 2019. 
+wak2cbs_ret <- filter(wak2cbs, x.star > 0) ; unique(wak2cbs_ret$cust) %>% length() # klienci z powrotami w 2019. 
+
+
+wak2cbs_no_ret <- filter(wak2cbs, x == 0) ; unique(wak2cbs_no_ret$cust) %>% length() # klienci bez powrotów w 2014 - 2018. 
+wak2cbs_no_ret.test_returns <- # klienci bez powrotów w 2014 - 2018, z powrotem w 2019. 
+  filter(wak2cbs_no_ret, x.star > 0) ; unique(wak2cbs_no_ret.test_returns$cust) %>% length() 
+sum(wak2cbs_no_ret.test_returns$x.star) # liczba powrotów klientów bez powrotów w 2014 - 2018, z powrotem w 2019. 
+
+
+
+```
+
+
+
+
+# NBD 
+```{r} 
+wak2cbs <- wak2cbs_all
+if (!"predicted_nbd" %in% names(wak2cbs)) {
+  params$nbd <- nbd.EstimateParameters(wak2cbs)
+  wak2cbs$predicted_nbd <- 
+    nbd.ConditionalExpectedTransactions(params = params$nbd, T.star = T.star, 
+                                        x = wak2cbs$x, T.cal = wak2cbs$T.cal)
+  names(wak2cbs)[which(names(wak2cbs) == 'x.star')] <- c("actual")
+} 
+wak2cbs$predicted <- wak2cbs$predicted_nbd
+print('Log-Likelihood') ; nbd.cbs.LL(params$nbd, wak2cbs)
+source('BTYD validation.R')
+
+sum(wak2cbs$actual); sum(wak2cbs$predicted)
+
+
+wak2cbs <- wak2cbs_ret
+if (!"predicted_nbd" %in% names(wak2cbs)) {
+  params$nbd <- nbd.EstimateParameters(wak2cbs)
+  wak2cbs$predicted_nbd <- 
+    nbd.ConditionalExpectedTransactions(params = params$nbd, T.star = T.star, 
+                                        x = wak2cbs$x, T.cal = wak2cbs$T.cal)
+  names(wak2cbs)[which(names(wak2cbs) == 'x.star')] <- c("actual")
+} 
+wak2cbs$predicted <- wak2cbs$predicted_nbd
+print('Log-Likelihood') ; nbd.cbs.LL(params$nbd, wak2cbs)
+source('BTYD validation.R')
+
+sum(wak2cbs$actual); sum(wak2cbs$predicted)
+```
+
+
+# Pareto/NBD 
+```{r} 
+if (!"predicted_pnbd" %in% names(wak2cbs)) {
+  params$pnbd <- BTYD::pnbd.EstimateParameters(wak2cbs[, c("x", "t.x", "T.cal")], 
+                                               par.start = c(0.5, 6, 0.9, 8)) 
+  #names(params$pnbd) <- c("r", "alpha", "s", "beta")
+  wak2cbs$predicted_pnbd <- 
+    BTYD::pnbd.ConditionalExpectedTransactions(params = params$pnbd, 
+                                               T.star = T.star, x = wak2cbs$x, 
+                                               t.x = wak2cbs$t.x, T.cal = wak2cbs$T.cal)
+  names(wak2cbs)[which(names(wak2cbs) == 'x.star')] <- c("actual")
+} 
+wak2cbs$predicted <- wak2cbs$predicted_pnbd
+print('Log-Likelihood') ; BTYD::pnbd.cbs.LL(params$pnbd, wak2cbs[, c("x", "t.x", "T.cal")])
+source('BTYD validation.R')
+nil <- BTYD::pnbd.PlotFrequencyInCalibration(params$pnbd, wak2cbs, censor = 6)
+nil <- BTYD::pnbd.PlotTrackingInc(params$pnbd,
+                                  T.cal = wak2cbs$T.cal,
+                                  T.tot = max(wak2cbs$T.cal + wak2cbs$T.star),
+                                  actual.inc.tracking.data = elog2inc(sales_log), 
+                                  n.periods.final = length(elog2inc(sales_log))) 
+c(avg_lifetime = ((params$pnbd['beta'] / params$pnbd['s']) / 52)) 
+c(avg_lifetime = round(1 / ((params$pnbd['beta'] / params$pnbd['s']) / 52), 3)) 
+plot(pnbd.Expectation(params$pnbd, 1:52))
+wak2cbs %>% select(cust, x, actual, predicted, predicted_nbd, predicted_pnbd) %>% View()
+```
+
+# BG/NBD 
+```{r} 
+wak2cbs <- wak2cbs_all
+if (!"predicted_bgnbd" %in% names(wak2cbs)) {
+params$bgnbd <- BTYD::bgnbd.EstimateParameters(wak2cbs, 
+                                               par.start = c(0.5, 6, 0.9, 8))  # BG/NBD
+#params$bgnbd <- c(1, params$bgnbd)
+names(params$bgnbd) <- c("r", "alpha", "a", "b")
+wak2cbs$predicted_bgnbd <- 
+  BTYD::bgnbd.ConditionalExpectedTransactions(params = params$bgnbd, 
+                                              T.star = T.star, x = wak2cbs$x, 
+                                              t.x = wak2cbs$t.x, T.cal = wak2cbs$T.cal)
+  names(wak2cbs)[which(names(wak2cbs) == 'x.star')] <- c("actual")
+} 
+wak2cbs$predicted <- wak2cbs$predicted_bgnbd ; print('Log-Likelihood') 
+BTYD::bgnbd.cbs.LL(params$bgnbd, wak2cbs)
+source('BTYD validation.R')
+nil <- bgnbd.PlotFrequencyInCalibration(params$bgnbd, wak2cbs, censor = 5, plotZero = TRUE)
+nil <- bgnbd.PlotTrackingInc(params$bgnbd,
+                             T.cal = wak2cbs$T.cal,
+                             T.tot = max(wak2cbs$T.cal + wak2cbs$T.star),
+                             actual.inc.tracking.data = elog2inc(sales_log),
+                             hardie = TRUE) 
+wak2cbs %>% select(cust, x, actual, predicted, predicted_nbd, predicted_bgnbd) %>% View()
+```
+
+
+wak2cbs <- wak2cbs_ret
+if (!"predicted_bgnbd" %in% names(wak2cbs)) {
+params$bgnbd <- BTYD::bgnbd.EstimateParameters(wak2cbs, 
+                                               par.start = c(0.5, 6, 0.9, 8))  # BG/NBD
+#params$bgnbd <- c(1, params$bgnbd)
+names(params$bgnbd) <- c("r", "alpha", "a", "b")
+wak2cbs$predicted_bgnbd <- 
+  BTYD::bgnbd.ConditionalExpectedTransactions(params = params$bgnbd, 
+                                              T.star = T.star, x = wak2cbs$x, 
+                                              t.x = wak2cbs$t.x, T.cal = wak2cbs$T.cal)
+  names(wak2cbs)[which(names(wak2cbs) == 'x.star')] <- c("actual")
+} 
+wak2cbs$predicted <- wak2cbs$predicted_bgnbd ; print('Log-Likelihood') 
+BTYD::bgnbd.cbs.LL(params$bgnbd, wak2cbs)
+source('BTYD validation.R')
+#nil <- bgnbd.PlotFrequencyInCalibration(params$bgnbd[-1], wak2cbs, censor = 5, plotZero = TRUE)
+nil <- bgnbd.PlotTrackingInc(params$bgnbd,
+                             T.cal = wak2cbs$T.cal,
+                             T.tot = max(wak2cbs$T.cal + wak2cbs$T.star),
+                             actual.inc.tracking.data = elog2inc(sales_log),
+                             hardie = TRUE) 
+wak2cbs %>% select(cust, x, actual, predicted, predicted_nbd, predicted_bgnbd) %>% View()
+
+(538 - 460) / 538
+```
+# MBG/NBD 
+```{r} 
+(2831 - 2146)/2831
+if (!"predicted_mbgnbd" %in% names(wak2cbs)) {
+params$mbgnbd <- mbgnbd.EstimateParameters(wak2cbs) # MBG/NBD
+names(params$mbgnbd) <- c("k", "r", "alpha", "a", "b")
+wak2cbs$predicted_mbgnbd <- 
+  mbgcnbd.ConditionalExpectedTransactions(params = params$mbgnbd, 
+                                          T.star = T.star, x = wak2cbs$x, 
+                                          t.x = wak2cbs$t.x, T.cal = wak2cbs$T.cal)
+names(wak2cbs)[c(10)] <- c("actual")
+} 
+wak2cbs$predicted <- wak2cbs$predicted_mbgnbd
+print('Log-Likelihood') ; mbgcnbd.cbs.LL(params$mbgnbd, wak2cbs)
+source('BTYD validation.R')
+nil <- mbgcnbd.PlotFrequencyInCalibration(params$mbgnbd, wak2cbs)
+nil <- mbgcnbd.PlotTrackingInc(params$mbgnbd,
+                               T.cal = wak2cbs$T.cal,
+                               T.tot = max(wak2cbs$T.cal + wak2cbs$T.star),
+                               actual.inc.tracking.data = elog2inc(sales_log)) 
+wak2cbs |> select(cust, x, actual, predicted) |> filter(cust == 10060913)
+```
+
+```{r}
+# Występowanie regularności 
+op <- par(mfrow = c(2, 2))
+k.wheat <- estimateRegularity(sales_log, method = "wheat", plot = TRUE, title = "Wheat & Morrison")
+#'Wartość powyżej 1 wskazuje, że istnieje sens zastosowania modeli uwzględniających regularność. '
+k.mle <- estimateRegularity(sales_log, method = "mle", plot = TRUE, title = "Maximum Likelihood")
+# Dla klientów z +10 powrotami. 
+par(op) ; rm(op, k.wheat, k.mle)
+```
+
+# BG/CNBD-k 
+```{r} 
+wak2cbs <- wak2cbs_all
+if (!"predicted_bgcnbd" %in% names(wak2cbs)) {
+params$bgcnbd <- bgcnbd.EstimateParameters(wak2cbs) # BG/CNBD-k
+names(params$bgcnbd) <- c("k", "r", "alpha", "a", "b")
+wak2cbs$predicted_bgcnbd <- 
+  bgcnbd.ConditionalExpectedTransactions(params = params$bgcnbd,     
+                                         T.star = T.star, x = wak2cbs$x, 
+                                         t.x = wak2cbs$t.x, T.cal = wak2cbs$T.cal)
+names(wak2cbs)[c(10)] <- c("actual")
+} 
+wak2cbs$predicted <- wak2cbs$predicted_bgcnbd
+print('Log-Likelihood') 
+bgcnbd.cbs.LL(params$bgcnbd, wak2cbs)
+source('BTYD validation.R')
+nil <- bgcnbd.PlotFrequencyInCalibration(params$bgcnbd, wak2cbs)
+nil <- bgcnbd.PlotTrackingInc(params$bgcnbd, 
+                              T.cal = wak2cbs$T.cal,
+                              T.tot = max(wak2cbs$T.cal + wak2cbs$T.star),
+                              actual.inc.tracking.data = elog2inc(sales_log)) 
+
+
+wak2cbs <- wak2cbs_ret
+if (!"predicted_bgcnbd" %in% names(wak2cbs)) {
+params$bgcnbd <- bgcnbd.EstimateParameters(wak2cbs) # BG/CNBD-k
+names(params$bgcnbd) <- c("k", "r", "alpha", "a", "b")
+wak2cbs$predicted_bgcnbd <- 
+  bgcnbd.ConditionalExpectedTransactions(params = params$bgcnbd,     
+                                         T.star = T.star, x = wak2cbs$x, 
+                                         t.x = wak2cbs$t.x, T.cal = wak2cbs$T.cal)
+names(wak2cbs)[c(10)] <- c("actual")
+} 
+wak2cbs$predicted <- wak2cbs$predicted_bgcnbd
+print('Log-Likelihood') 
+bgcnbd.cbs.LL(params$bgcnbd, wak2cbs)
+source('BTYD validation.R')
+nil <- bgcnbd.PlotFrequencyInCalibration(params$bgcnbd, wak2cbs)
+nil <- bgcnbd.PlotTrackingInc(params$bgcnbd, 
+                              T.cal = wak2cbs$T.cal,
+                              T.tot = max(wak2cbs$T.cal + wak2cbs$T.star),
+                              actual.inc.tracking.data = elog2inc(sales_log)) 
+```
+
+
+# MBG/CNBD-k 
+```{r} 
+wak2cbs <- wak2cbs_all
+if (!"predicted_mbgcnbd" %in% names(wak2cbs)) {
+params$mbgcnbd <- mbgcnbd.EstimateParameters(wak2cbs) # MBG/CNBD-k
+names(params$mbgcnbd) <- c("k", "r", "alpha", "a", "b")
+wak2cbs$predicted_mbgcnbd <- 
+  mbgcnbd.ConditionalExpectedTransactions(params = params$mbgcnbd,     
+                                          T.star = T.star, x = wak2cbs$x, 
+                                          t.x = wak2cbs$t.x, T.cal = wak2cbs$T.cal)
+names(wak2cbs)[c(10)] <- c("actual")
+} 
+wak2cbs$predicted <- wak2cbs$predicted_mbgcnbd
+print('Log-Likelihood') 
+mbgcnbd.cbs.LL(params$mbgcnbd, wak2cbs)
+source('BTYD validation.R')
+nil <- mbgcnbd.PlotFrequencyInCalibration(params$mbgcnbd, wak2cbs)
+nil <- mbgcnbd.PlotTrackingInc(params$mbgcnbd, 
+                               T.cal = wak2cbs$T.cal,
+                               T.tot = max(wak2cbs$T.cal + wak2cbs$T.star),
+                               actual.inc.tracking.data = elog2inc(sales_log)) 
+
+wak2cbs <- wak2cbs_ret
+if (!"predicted_mbgcnbd" %in% names(wak2cbs)) {
+params$mbgcnbd <- mbgcnbd.EstimateParameters(wak2cbs) # MBG/CNBD-k
+names(params$mbgcnbd) <- c("k", "r", "alpha", "a", "b")
+wak2cbs$predicted_mbgcnbd <- 
+  mbgcnbd.ConditionalExpectedTransactions(params = params$mbgcnbd,     
+                                          T.star = T.star, x = wak2cbs$x, 
+                                          t.x = wak2cbs$t.x, T.cal = wak2cbs$T.cal)
+names(wak2cbs)[c(10)] <- c("actual")
+} 
+wak2cbs$predicted <- wak2cbs$predicted_mbgcnbd
+print('Log-Likelihood') 
+mbgcnbd.cbs.LL(params$mbgcnbd, wak2cbs)
+source('BTYD validation.R')
+nil <- mbgcnbd.PlotFrequencyInCalibration(params$mbgcnbd, wak2cbs)
+nil <- mbgcnbd.PlotTrackingInc(params$mbgcnbd, 
+                               T.cal = wak2cbs$T.cal,
+                               T.tot = max(wak2cbs$T.cal + wak2cbs$T.star),
+                               actual.inc.tracking.data = elog2inc(sales_log)) 
+```
+
+
+
+# Pareto/NBD (HB) 
+```{r} 
+if (!"predicted_pnbd.hb" %in% names(wak2cbs)) {
+#pnbd.draws <- pnbd.mcmc.DrawParameters(wak2cbs, mc.cores = 7)
+pnbd.draws <- wak2cbs %>% select(x, t.x, T.cal, cust, sales) %>% 
+  pnbd.mcmc.DrawParameters(mc.cores = 7)
+# generate draws for holdout period
+pnbd.xstar.draws <- mcmc.DrawFutureTransactions(wak2cbs, pnbd.draws)
+# conditional expectations
+wak2cbs$predicted_pnbd.hb <- apply(pnbd.xstar.draws, 2, mean)
+# P(active)
+wak2cbs$pactive.pnbd.hb <- mcmc.PActive(pnbd.xstar.draws)
+# P(alive)
+wak2cbs$palive.pnbd.hb <- mcmc.PAlive(pnbd.draws)
+
+cohort.draws <- pnbd.draws$level_2
+params$pnbd_hb <- apply(as.matrix(cohort.draws), 2, median)
+
+round(rbind(
+    `Pareto/NBD (HB)` = params$pnbd_hb,
+    `Pareto/NBD` = params$pnbd), 3) %>% print()
+}
+
+wak2cbs$predicted <- wak2cbs$predicted_pnbd.hb 
+source('BTYD validation.R')
+
+nil <- mcmc.PlotFrequencyInCalibration(pnbd.draws, wak2cbs)
+nil <- mcmc.PlotTrackingInc(pnbd.draws,
+                            T.cal = wak2cbs$T.cal,
+                            T.tot = max(wak2cbs$T.cal + wak2cbs$T.star),
+                            actual.inc.tracking.data = elog2inc(sales_log))
+c(avg_lifetime = round(1 / ((params$pnbd_hb['beta'] / params$pnbd_hb['s']) / 52), 3)) 
+```
+
+
+# Pareto/NBD (Abe) 
+```{r} 
+if (!"predicted_pnbd.abe" %in% names(wak2cbs)) {
+# estimate Pareto/NBD (Abe) without covariates; model M1 in Abe (2009)
+draws.m1 <- abe.mcmc.DrawParameters(wak2cbs, mcmc = 7500, burnin = 2500) 
+# generate draws for holdout period
+pnb_dabe.xstar.draws <- mcmc.DrawFutureTransactions(wak2cbs, draws.m1)
+# conditional expectations
+wak2cbs$predicted_pnbd.abe.m1 <- apply(pnb_dabe.xstar.draws, 2, mean)
+# P(active)
+wak2cbs$pactive.pnbd.abe.m1 <- mcmc.PActive(pnb_dabe.xstar.draws)
+# P(alive)
+wak2cbs$palive.pnbd.abe.m1 <- mcmc.PAlive(draws.m1)
+
+params$pnbd_abe <- round(apply(as.matrix(draws.m1$level_2), 2, median), 3) |> print()
+round(rbind(
+    `Pareto/NBD (Abe)` = params$pnbd_abe,
+    `Pareto/NBD` = params$pnbd), 3) %>% print()
+}
+
+wak2cbs$predicted <- wak2cbs$predicted_pnbd.abe 
+source('BTYD validation.R')
+
+nil <- mcmc.PlotFrequencyInCalibration(draws.m1, wak2cbs)
+nil <- mcmc.PlotTrackingInc(draws.m1,
+                            T.cal = wak2cbs$T.cal,
+                            T.tot = max(wak2cbs$T.cal + wak2cbs$T.star),
+                            actual.inc.tracking.data = elog2inc(sales_log))
+```
+
+
+
+
+
+
+
+# Pareto/GGG 
+```{r} 
+if (!"predicted_pggg" %in% names(wak2cbs)) {
+# estimte Pareto/GGG
+pggg.draws <- wak2cbs %>% select(x, t.x, T.cal, litt, cust, sales) %>% 
+  pggg.mcmc.DrawParameters() 
+# generate draws for holdout period
+pggg.xstar.draws <- mcmc.DrawFutureTransactions(wak2cbs, pggg.draws)
+# conditional expectations
+wak2cbs$predicted_pggg <- apply(pggg.xstar.draws, 2, mean)
+# P(active)
+wak2cbs$pactive.pggg <- mcmc.PActive(pggg.xstar.draws)
+# P(alive)
+wak2cbs$palive.pggg <- mcmc.PAlive(pggg.draws)
+params.pggg <- round(apply(as.matrix(pggg.draws$level_2), 2, median), 3) |> print()
+}
+wak2cbs$predicted <- wak2cbs$predicted_pggg 
+source('BTYD validation.R')
+nil <- mcmc.PlotFrequencyInCalibration(pggg.draws, wak2cbs)
+nil <- mcmc.PlotTrackingInc(pggg.draws,
+                            T.cal = wak2cbs$T.cal,
+                            T.tot = max(wak2cbs$T.cal + wak2cbs$T.star),
+                            actual.inc.tracking.data = elog2inc(sales_log))
+
+
+c(avg_lifetime = round(1 / ((params.pggg['beta'] / params.pggg['s']) / 52), 3)) 
+
+((params.pggg['beta'] / params.pggg['s'])) / 52
+
+params.pggg['beta'] / (params.pggg['s'] - 1) / 52
+```
+
+
+```{r} 
+rbind(`NBD` = c(`MAE` = round(Metrics::mae(wak2cbs$actual, wak2cbs$predicted_nbd), 3)),
+      `Pareto/NBD` = c(`MAE` = round(Metrics::mae(wak2cbs$actual, wak2cbs$predicted_pnbd), 3)),
+      `BG/NBD` = c(`MAE` = round(Metrics::mae(wak2cbs$actual, wak2cbs$predicted_bgnbd), 3)),
+      `MBG/NBD` = c(`MAE` = round(Metrics::mae(wak2cbs$actual, wak2cbs$predicted_mbgnbd), 3)),
+      `BG/CNBD-k` = c(`MAE` = round(Metrics::mae(wak2cbs$actual, wak2cbs$predicted_bgcnbd), 3)),
+      `MBG/CNBD-k` = c(`MAE` = round(Metrics::mae(wak2cbs$actual, wak2cbs$predicted_mbgcnbd), 3)),
+      `Pareto/NBD (HB)` = c(`MAE` = round(Metrics::mae(wak2cbs$actual, wak2cbs$predicted_pnbd.hb), 3)),
+      `Pareto/NBD (Abe)` = c(`MAE` = round(Metrics::mae(wak2cbs$actual, wak2cbs$predicted_pnbd.abe.m1), 3)),
+      `Pareto/GGG` = c(`MAE` = round(Metrics::mae(wak2cbs$actual, wak2cbs$predicted_pnbd.abe.m1), 3))
+      )
+```
+
+
